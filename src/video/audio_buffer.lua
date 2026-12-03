@@ -21,6 +21,10 @@ function AudioBuffer.new(opts)
   self.volume = opts.volume or 1.0
   self.muted = false
   self._sessionId = 0
+  self._pending = {}
+  self._bufferCount = 16
+  self._prebuffer = 4
+  self._playing = false
   return self
 end
 
@@ -36,10 +40,10 @@ function AudioBuffer:start()
   self.channel:clear()
   self.control:clear()
   self.errorStatus = nil
+  self._pending = {}
+  self._playing = false
 
-  -- Create queueable source: buffer for ~2 seconds worth of audio
-  local bufferCount = 8
-  local ok, src = pcall(love.audio.newQueueableSource, self.sampleRate, self.bitDepth, self.channels, bufferCount)
+  local ok, src = pcall(love.audio.newQueueableSource, self.sampleRate, self.bitDepth, self.channels, self._bufferCount)
   if not ok then
     self.errorStatus = "audio source: " .. tostring(src)
     self.status = "error"
@@ -53,7 +57,7 @@ function AudioBuffer:start()
     cmd = self.cmd,
     channelName = self._activeChannelName,
     controlName = self._activeControlName,
-    chunkBytes = 8192, -- ~42ms at 48kHz stereo 16-bit
+    chunkBytes = 16384, -- ~85ms at 48kHz stereo 16-bit
   })
   self.status = "starting"
 end
@@ -73,6 +77,8 @@ function AudioBuffer:stop()
   end
   self.channel = nil
   self.control = nil
+  self._pending = {}
+  self._playing = false
   self.status = "stopped"
 end
 
@@ -95,10 +101,42 @@ function AudioBuffer:toggleMute()
   return self.muted
 end
 
+function AudioBuffer:_queuedBufferCount()
+  if not self.source then return 0 end
+  local ok, free = pcall(self.source.getFreeBufferCount, self.source)
+  if not ok or type(free) ~= "number" then return 0 end
+  return self._bufferCount - free
+end
+
+function AudioBuffer:_feedPending()
+  if not self.source then return end
+  while #self._pending > 0 do
+    local okFree, free = pcall(self.source.getFreeBufferCount, self.source)
+    if not okFree or not free or free <= 0 then break end
+    local sd = table.remove(self._pending, 1)
+    local okQ, queued = pcall(self.source.queue, self.source, sd)
+    if not okQ or not queued then
+      table.insert(self._pending, 1, sd)
+      break
+    end
+  end
+
+  -- Start playback once we have enough buffered, or resume after underrun
+  local queuedCount = self:_queuedBufferCount()
+  local okPlaying, isPlaying = pcall(self.source.isPlaying, self.source)
+  local playing = okPlaying and isPlaying
+  if not playing and queuedCount >= self._prebuffer then
+    pcall(self.source.play, self.source)
+  end
+end
+
 function AudioBuffer:update(dt)
   if not self.channel then return end
   local err = self.thread and self.thread:getError()
   if err then self.errorStatus = "thread: " .. tostring(err) end
+
+  -- First, try to flush any pending buffers
+  self:_feedPending()
 
   local msg
   while true do
@@ -113,33 +151,19 @@ function AudioBuffer:update(dt)
     end
   end
 
-  -- Ensure playback continues if it was starved and we queued more
-  if self.source and not self.source:isPlaying() then
-    local queued = self.source:getFreeBufferCount()
-    -- getFreeBufferCount returns free buffers; if not all free, we have data
-    -- But simpler: just try to play if we have queued buffers
-    local ok, playing = pcall(function() return self.source:isPlaying() end)
-    if ok and not playing then
-      -- Check if there are queued buffers by attempting play
-      pcall(function() self.source:play() end)
-    end
-  end
+  -- Feed again after draining channel
+  self:_feedPending()
 end
 
-function AudioBuffer:_queueAudio(data)
-  if not self.source then return end
-  -- QueueableSource needs SoundData. Convert raw PCM bytes to SoundData.
+function AudioBuffer:_makeSoundData(data)
   local bytesPerSample = self.bitDepth / 8
   local frameSize = bytesPerSample * self.channels
   local sampleCount = math.floor(#data / frameSize)
-  if sampleCount <= 0 then return end
+  if sampleCount <= 0 then return nil end
 
   local ok, sd = pcall(love.sound.newSoundData, sampleCount, self.sampleRate, self.bitDepth, self.channels)
-  if not ok then return end
+  if not ok or not sd then return nil end
 
-  -- Fill SoundData from raw PCM bytes
-  -- SoundData:setSample takes (i, sampleValue) or (i, channel, sampleValue)
-  -- For 16-bit stereo, easier to use getPointer/FFI if available, else slow path
   local ffiOk, ffi = pcall(require, "ffi")
   if ffiOk then
     local okPtr, ptr = pcall(function() return sd:getFFIPointer() end)
@@ -151,17 +175,11 @@ function AudioBuffer:_queueAudio(data)
     end
     if okPtr and ptr then
       ffi.copy(ptr, ffi.cast("const uint8_t*", data), sampleCount * frameSize)
-      local queued = pcall(function() return self.source:queue(sd) end)
-      if queued then
-        if not self.source:isPlaying() then
-          pcall(function() self.source:play() end)
-        end
-      end
-      return
+      return sd
     end
   end
 
-  -- Slow fallback: set samples individually (16-bit stereo assumed)
+  -- Slow fallback
   if self.bitDepth == 16 and self.channels == 2 then
     local byte = string.byte
     for i = 0, sampleCount - 1 do
@@ -186,10 +204,34 @@ function AudioBuffer:_queueAudio(data)
       sd:setSample(i, s / 32768)
     end
   end
+  return sd
+end
 
-  local okq = pcall(function() return self.source:queue(sd) end)
-  if okq and not self.source:isPlaying() then
-    pcall(function() self.source:play() end)
+function AudioBuffer:_queueAudio(data)
+  if not self.source then return end
+  local sd = self:_makeSoundData(data)
+  if not sd then return end
+
+  local okFree, free = pcall(self.source.getFreeBufferCount, self.source)
+  if okFree and free and free > 0 and #self._pending == 0 then
+    local okQ, queued = pcall(self.source.queue, self.source, sd)
+    if okQ and queued then
+      local queuedCount = self:_queuedBufferCount()
+      local okPlaying, isPlaying = pcall(self.source.isPlaying, self.source)
+      if (not okPlaying or not isPlaying) and queuedCount >= self._prebuffer then
+        pcall(self.source.play, self.source)
+      end
+      return
+    end
+  end
+
+  -- Queue full or pending backlog: keep it for later
+  self._pending[#self._pending + 1] = sd
+  -- Cap pending to avoid unbounded growth (drop oldest if way behind)
+  local maxPending = 64
+  if #self._pending > maxPending then
+    local drop = #self._pending - maxPending
+    for _ = 1, drop do table.remove(self._pending, 1) end
   end
 end
 
