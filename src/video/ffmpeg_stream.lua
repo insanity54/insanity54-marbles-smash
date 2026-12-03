@@ -66,16 +66,19 @@ local paused = false
 
 while true do
   -- Drain all pending control messages
+  local stopRequested = false
   while true do
     local msg = control:pop()
     if not msg then break end
     if msg == "stop" then 
       dbg("stop msg")
+      stopRequested = true
       break 
     end
     if msg == "pause" then paused = true end
     if msg == "resume" then paused = false end
   end
+  if stopRequested then break end
   
   if paused then
     love.timer.sleep(0.01)
