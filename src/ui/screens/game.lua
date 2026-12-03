@@ -4,12 +4,13 @@ local util = require("lib.util")
 local ffiOk, ffi = pcall(require, "ffi")
 local Explosion = require("src.game.explosion")
 local FrameBuffer = require("src.video.frame_buffer")
+local AudioBuffer = require("src.video.audio_buffer")
 
 local Game = {}
 Game.__index = Game
 
 function Game.new(app)
-  return setmetatable({ app=app, match=nil, motion=nil, displayBuf=nil, paused=false }, {__index=Game})
+  return setmetatable({ app=app, match=nil, motion=nil, displayBuf=nil, audioBuf=nil, paused=false }, {__index=Game})
 end
 
 function Game:enter(params)
@@ -28,6 +29,7 @@ function Game:enter(params)
   local streamUrl = util.trim(cfg.playlistUrl or cfg.rtmpUrl or "")
   self.streamUrl = streamUrl
   self.displayBuf = nil
+  self.audioBuf = nil
   self.streamError = nil
   self._motionBytes = nil
   self._motionW, self._motionH = 160, 90
@@ -43,16 +45,30 @@ function Game:enter(params)
     )
     self.displayBuf = FrameBuffer.new{ width=dispW, height=dispH, channels=4, channelName="vid_disp", controlName="vid_disp_ctl", cmd=dispCmd }
     self.displayBuf:start()
+
+    local audioCmd = string.format(
+      "ffmpeg -loglevel warning -fflags nobuffer -flags low_delay -analyzeduration 2000000 -probesize 2000000 -reconnect 1 -reconnect_streamed 1 -reconnect_delay_max 5 -i %s -vn -ac 2 -ar 48000 -f s16le - 2>%s",
+      util.shellQuote(streamUrl),
+      util.shellQuote(self.ffmpegAudioLog)
+    )
+    self.audioBuf = AudioBuffer.new{ sampleRate=48000, bitDepth=16, channels=2, channelName="vid_audio", controlName="vid_audio_ctl", cmd=audioCmd, volume=(cfg.volume or 1.0) }
+    self.audioBuf:start()
   end
 end
 
 function Game:leave()
   if self.displayBuf then self.displayBuf:stop() end
+  if self.audioBuf then self.audioBuf:stop() end
 end
 
 function Game:update(dt)
   if self.displayBuf then
     self.displayBuf:update(dt)
+  end
+  if self.audioBuf then
+    self.audioBuf:update(dt)
+  end
+  if self.displayBuf then
     -- Motion is always on: derive grayscale from the displayed frame so only
     -- one ffmpeg decode is needed.
     local bytes = self.displayBuf.lastBytes
@@ -163,11 +179,11 @@ function Game:keypressed(key)
   elseif key == "p" then
     self.paused = not self.paused
   elseif key == "m" then
-    -- toggle video stream audio (mute/unmute) - not implemented (requires single ffmpeg with audio)
-  elseif key == "+" then
-    -- increase video volume - not implemented (requires single ffmpeg with audio)
-  elseif key == "-" then
-    -- decrease video volume - not implemented (requires single ffmpeg with audio)
+    if self.audioBuf then self.audioBuf:toggleMute() end
+  elseif key == "=" or key == "+" or key == "kp+" then
+    if self.audioBuf then self.audioBuf:setVolume(self.audioBuf.volume + 0.1) end
+  elseif key == "-" or key == "kp-" then
+    if self.audioBuf then self.audioBuf:setVolume(self.audioBuf.volume - 0.1) end
   elseif key == "a" and self.motion then
     -- manual attack for testing: spawn a test attack hitbox at center
     local cx, cy = self.motion.cols / 2, self.motion.rows / 2
