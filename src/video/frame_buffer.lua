@@ -230,21 +230,22 @@ function FrameBuffer:update(dt)
 
   -- Present at most one frame per update cycle, but pace it to match presentFps
   local now = love.timer.getTime()
-  if self._nextPresentAt then
-    if now >= self._nextPresentAt and #q > 0 then
-      local data = table.remove(q, 1)
-      self:_presentFrame(data)
-      self._nextPresentAt = self._nextPresentAt + self._presentDt
-      self.framesPresented = self.framesPresented + 1
+  if #q > 0 then
+    if not self._primed then
+      if #q >= self._primeFrames then self._primed = true end
+    end
+    if self._primed then
+      self._nextPresentAt = now
+      while now >= self._nextPresentAt and #q > 0 and self.framesPresented < 6 do
+        local data = table.remove(q, 1)
+        self:_presentFrame(data)
+        self._nextPresentAt = self._nextPresentAt + self._presentDt
+        self.framesPresented = self.framesPresented + 1
+      end
     end
   else
-    -- First frame
-    if #q > 0 then
-      local data = table.remove(q, 1)
-      self:_presentFrame(data)
-      self._nextPresentAt = now + self._presentDt
-      self.framesPresented = self.framesPresented + 1
-    end
+    -- Underrun: keep the schedule running so playback stays at steady pace.
+    self._nextPresentAt = now + self._presentDt
   end
 
   self:_refreshStatus()
