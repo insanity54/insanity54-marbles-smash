@@ -54,7 +54,7 @@ function FrameBuffer:start()
   self.channel:clear()
   self.control:clear()
   self._queue = {}
-  self._nextPresentAt = nil
+  self._nextPresentAt = 0
   self._primed = false
   self.framesReceived = 0
   self.framesPresented = 0
@@ -228,20 +228,16 @@ function FrameBuffer:update(dt)
     self.droppedFrames = self.droppedFrames + overflow
   end
 
-  -- Present at most one frame per update cycle, but pace it to match presentFps
+  -- Present at most one frame per update cycle, paced to match presentFps.
+  -- No priming delay: present frames as soon as they arrive, keeping steady
+  -- cadence. On underrun we keep the schedule running instead of resetting it.
   local now = love.timer.getTime()
   if #q > 0 then
-    if not self._primed then
-      if #q >= self._primeFrames then self._primed = true end
-    end
-    if self._primed then
-      self._nextPresentAt = now
-      while now >= self._nextPresentAt and #q > 0 and self.framesPresented < 6 do
-        local data = table.remove(q, 1)
-        self:_presentFrame(data)
-        self._nextPresentAt = self._nextPresentAt + self._presentDt
-        self.framesPresented = self.framesPresented + 1
-      end
+    while now >= self._nextPresentAt and #q > 0 do
+      local data = table.remove(q, 1)
+      self:_presentFrame(data)
+      self._nextPresentAt = self._nextPresentAt + self._presentDt
+      self.framesPresented = self.framesPresented + 1
     end
   else
     -- Underrun: keep the schedule running so playback stays at steady pace.
