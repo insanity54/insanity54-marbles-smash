@@ -137,25 +137,54 @@ function Physics.integrate(marbles, cfg, dt, W, H)
   end
 end
 
-function Physics.checkBounds(marbles, W, H)
+-- Damage units above which touching a window border kills the marble.
+-- At or below this threshold the marble bounces off the wall instead.
+local DAMAGE_KILL_THRESHOLD = 250
+
+function Physics.checkBounds(marbles, W, H, cfg)
   local eliminated = {}
+  local killThreshold = cfg and cfg.killDamageThreshold or DAMAGE_KILL_THRESHOLD
+  local restitution = 0.9   -- how bouncy the walls are (1 = perfectly elastic)
   for _,m in ipairs(marbles) do
     if m.alive then
       local out = nil
-      if m.x + m.radius < 0 then out = "left"
-      elseif m.x - m.radius > W then out = "right"
-      elseif m.y + m.radius < 0 then out = "top"
-      elseif m.y - m.radius > H then out = "bottom" end
+      if m.x - m.radius < 0 then out = "left"
+      elseif m.x + m.radius > W then out = "right"
+      elseif m.y - m.radius < 0 then out = "top"
+      elseif m.y + m.radius > H then out = "bottom" end
+
       if out then
-        m.alive = false
-        m.eliminatedAt = love.timer.getTime()
-        -- clamp explosion position to edge
-        local ex,ey = m.x,m.y
-        if out=="left" then ex=0 end
-        if out=="right" then ex=W end
-        if out=="top" then ey=0 end
-        if out=="bottom" then ey=H end
-        eliminated[#eliminated+1] = { marble=m, edge=out, x=ex, y=ey }
+        if (m.damage or 0) > killThreshold then
+          -- die on border (screen exit)
+          m.alive = false
+          m.eliminatedAt = love.timer.getTime()
+          -- clamp explosion position to edge
+          local ex,ey = m.x,m.y
+          if out=="left" then ex=0 end
+          if out=="right" then ex=W end
+          if out=="top" then ey=0 end
+          if out=="bottom" then ey=H end
+          eliminated[#eliminated+1] = { marble=m, edge=out, x=ex, y=ey }
+        else
+          -- bounce off the visible edge: reflect the outward velocity component
+          -- and keep the marble just inside the boundary (no overshoot).
+          if out=="left" then
+            m.x = m.radius
+            m.vx = -m.vx * restitution
+          elseif out=="right" then
+            m.x = W - m.radius
+            m.vx = -m.vx * restitution
+          elseif out=="top" then
+            m.y = m.radius
+            m.vy = -m.vy * restitution
+          elseif out=="bottom" then
+            m.y = H - m.radius
+            m.vy = -m.vy * restitution
+          end
+          -- small tangential damping so it settles instead of sliding forever
+          m.vx = m.vx * 0.99
+          m.vy = m.vy * 0.99
+        end
       end
     end
   end

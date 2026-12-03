@@ -299,13 +299,13 @@ function MotionField:drawDebug(screenW, screenH)
       love.graphics.line(px, py, px + vx * 0.15, py + vy * 0.15)
     end
   end
-  -- draw attack hitboxes as yellow rectangles
-  love.graphics.setColor(1, 1, 0, 0.8)
+  -- draw attack hitboxes as red outlines (no fill)
+  love.graphics.setColor(1, 0, 0, 1)
   for _, a in ipairs(self.attacks or {}) do
     local ax = (a.x / self.w) * screenW
     local ay = (a.y / self.h) * screenH
     local r = a.r / self.w * screenW
-    love.graphics.rectangle("fill", ax - r, ay - r, r * 2, r * 2)
+    love.graphics.rectangle("line", ax - r, ay - r, r * 2, r * 2)
   end
 end
 

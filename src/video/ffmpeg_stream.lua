@@ -62,10 +62,25 @@ channel:push({type="status", message="started"})
 local frames = 0
 local lastReport = love.timer.getTime()
 local lastFrameReport = love.timer.getTime()
+local paused = false
 
 while true do
-  local msg = control:pop()
-  if msg == "stop" then dbg("stop msg"); break end
+  -- Drain all pending control messages
+  while true do
+    local msg = control:pop()
+    if not msg then break end
+    if msg == "stop" then 
+      dbg("stop msg")
+      break 
+    end
+    if msg == "pause" then paused = true end
+    if msg == "resume" then paused = false end
+  end
+  
+  if paused then
+    love.timer.sleep(0.01)
+    goto continue
+  end
 
   local data, err = readExact(proc, frameBytes)
   if not data then
@@ -117,8 +132,11 @@ while true do
       lastReport = now
     end
   end
+  
+  ::continue::
 end
-::done::
+
+::done:: 
 
 pcall(function() if proc then proc:close() end end)
 dbg("done")

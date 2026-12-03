@@ -99,8 +99,12 @@ function Marble:draw(showDebug)
 
   -- damage tint
   if self.damage > 0 then
-    local t = util.clamp(self.damage / 150, 0, 0.55)
-    love.graphics.setColor(1,0.2,0.1,t)
+    if self.damage >= 250 then
+      love.graphics.setColor(1, 0, 0, 1)
+    else
+      local t = util.clamp(self.damage / 150, 0, 0.55)
+      love.graphics.setColor(1,0.2,0.1,t)
+    end
     love.graphics.circle("fill", x,y,r)
   end
 

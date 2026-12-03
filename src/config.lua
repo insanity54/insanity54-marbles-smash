@@ -16,6 +16,7 @@ local DEFAULTS = {
   attackMinArea = 500.0,
   attackThreshold = 25.0,
   motionDamageThreshold = 45.0,
+  killDamageThreshold = 250.0,
   orbiterDamagePerSecond = 12.0,
   damageVulnerability = 0.015,
   orbiterGravity = 50.0,

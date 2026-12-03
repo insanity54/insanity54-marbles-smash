@@ -41,7 +41,7 @@ function Game:enter(params)
       util.shellQuote(streamUrl),
       util.shellQuote(self.ffmpegErrLog)
     )
-    self.displayBuf = FrameBuffer.new{ width=dispW, height=dispH, channels=4, channelName="vid_disp", controlName="vid_disp_ctl", cmd=dispCmd, presentFps=30, maxQueue=90 }
+    self.displayBuf = FrameBuffer.new{ width=dispW, height=dispH, channels=4, channelName="vid_disp", controlName="vid_disp_ctl", cmd=dispCmd }
     self.displayBuf:start()
   end
 end
@@ -162,9 +162,6 @@ function Game:keypressed(key)
     self.showDebug = not self.showDebug
   elseif key == "p" then
     self.paused = not self.paused
-    if self.displayBuf then
-      if self.paused then self.displayBuf:pause() else self.displayBuf:resume() end
-    end
   elseif key == "m" then
     -- toggle video stream audio (mute/unmute) - not implemented (requires single ffmpeg with audio)
   elseif key == "+" then

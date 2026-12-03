@@ -91,7 +91,7 @@ function Match:update(dt, motionField)
   end
 
   -- bounds/elimination
-  local eliminated = Physics.checkBounds(self.marbles, self.W, self.H)
+  local eliminated = Physics.checkBounds(self.marbles, self.W, self.H, self.cfg)
   for _,e in ipairs(eliminated) do
     e.marble.survivalTime = self.time
     self.eliminationOrder[#self.eliminationOrder+1] = { marble=e.marble, time=self.time }
