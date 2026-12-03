@@ -49,8 +49,14 @@ end
 
 function FrameBuffer:start()
   self:stop()
-  self.channel = love.thread.getChannel(self.channelName)
-  self.control = love.thread.getChannel(self.controlName)
+  -- Use a unique channel name per session to prevent stale frames from a
+  -- previous ffmpeg thread bleeding into the new session on rematch.
+  self._sessionId = (self._sessionId or 0) + 1
+  local session = tostring(self._sessionId)
+  self._activeChannelName = self.channelName .. "_" .. session
+  self._activeControlName = self.controlName .. "_" .. session
+  self.channel = love.thread.getChannel(self._activeChannelName)
+  self.control = love.thread.getChannel(self._activeControlName)
   self.channel:clear()
   self.control:clear()
   self._queue = {}
@@ -68,8 +74,8 @@ function FrameBuffer:start()
     width = self.width,
     height = self.height,
     channels = self.channels,
-    channelName = self.channelName,
-    controlName = self.controlName,
+    channelName = self._activeChannelName,
+    controlName = self._activeControlName,
     maxChannelFrames = self._maxQueue,
   })
   self.status = "starting"
@@ -84,6 +90,11 @@ function FrameBuffer:stop()
     end
   end
   self.thread = nil
+  -- Clear stale channel references so a late-pushing old thread can't
+  -- contaminate the next session's queue.
+  self.channel = nil
+  self.control = nil
+  self._queue = {}
   self.paused = false
   self.status = "stopped"
 end
